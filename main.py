@@ -427,21 +427,22 @@ def draw():
     cv.curve([(424, 600), (478, 618), (582, 618), (636, 600)], 7, C("#2b8a91"))
     cv.ellipse(530, 640, 104, 42, dent)                      # body imprint
     cv.ellipse(530, 600, 54, 38, dent)                       # head imprint
-    # ear hollows: rounded tips, a shade lighter than the body dent and
-    # edged with displaced-fabric highlight, so they read as pressed-in
-    # fabric, not a second black cat; height kept (tips at y=518) so the
-    # silhouette still wins at thumbnail size
+    # ear hollows: low, wide, soft triangles (tips at y=536, bases ~70px
+    # across) so they read as impressions pressed into the backrest fabric,
+    # not tall ears standing behind the seat; only a hairline of tonal
+    # highlight where the fabric is pushed up, no bright outline. The dark
+    # fill still carries the cat-ear silhouette at thumbnail size.
     ear_dent = C("#0a3238")
     for sgn in (-1, 1):
-        bx = 530 + sgn * 58          # ear base, outer side
-        tx = 530 + sgn * 40          # rounded tip centre
-        ix = 530 + sgn * 2           # inner base near head centre
-        pts = [(bx, 596), (bx - sgn * 8, 552), (tx + sgn * 13, 526),
-               (tx, 514), (tx - sgn * 15, 524), (ix + sgn * 18, 560),
-               (ix, 584)]
+        bx = 530 + sgn * 72          # ear base, outer side
+        tx = 530 + sgn * 44          # rounded tip centre
+        ix = 530 + sgn * 6           # inner base near head centre
+        pts = [(bx, 594), (bx - sgn * 4, 562), (tx + sgn * 22, 544),
+               (tx, 536), (tx - sgn * 24, 544), (ix + sgn * 24, 566),
+               (ix, 588)]
         cv.poly(pts, ear_dent)
-        cv.curve([(bx, 592), (bx - sgn * 8, 552), (tx + sgn * 13, 526),
-                  (tx, 516)], 6, C("#2b8a91"))   # fabric-shift highlight edge
+        cv.curve([(bx, 592), (bx - sgn * 4, 562), (tx + sgn * 22, 544),
+                  (tx, 537)], 3, C("#22757b"), alpha=0.55)  # soft fabric edge
     cv.curve([(624, 660), (658, 642), (650, 610)], 22, dent)  # tail imprint
     cv.poly([(640, 628), (664, 622), (652, 646)], teal_seat)  # notch in tail curve
     cv.ellipse(530, 654, 82, 28, C("#11484e"))               # soft inner shading
@@ -525,12 +526,20 @@ def draw():
     # right front leg tucked in neatly against the chest
     cv.poly([(cat_x + 2, 796), (cat_x + 50, 796), (cat_x + 40, 950),
              (cat_x + 10, 950)], orange)
-    # left front leg still raised toward the sofa, as if it has only just
-    # jumped down and not yet remembered to put the paw away; the paw
-    # clears the body silhouette so it reads against the rug
-    cv.poly([(cat_x - 58, 780), (cat_x - 14, 808), (cat_x - 138, 872),
-             (cat_x - 172, 836)], orange)
-    cv.line(cat_x - 52, 812, cat_x - 92, 834, 10, orange_dark)   # leg stripe
+    # left front leg: one continuous forearm running from the shoulder,
+    # down along the left edge of the cream belly (never across it), to
+    # the raised paw reaching toward the sofa, as if it has only just
+    # jumped down and not yet remembered to put the paw away. A dark
+    # under-stroke separates the arm from the haunch behind it so the
+    # whole limb reads as a single raised foreleg at thumbnail size.
+    arm_pts = [(cat_x - 50, 708), (cat_x - 102, 772), (cat_x - 148, 826),
+               (cat_x - 160, 844)]
+    cv.curve(arm_pts, 62, orange_dark)
+    # paler than the flank behind it (same tone as the paw) so the limb
+    # stays distinct from the haunch even at thumbnail size
+    cv.curve(arm_pts, 52, orange_light)
+    cv.ellipse(cat_x - 58, 716, 46, 54, orange)   # shoulder blends into chest
+    cv.line(cat_x - 142, 788, cat_x - 110, 812, 10, orange_dark)  # forearm stripe
     cv.ellipse(cat_x + 10, 812, 42, 32, C("#ffd9a8"))  # chest fluff, ~20% smaller
     cv.line(cat_x + 24, 842, cat_x + 24, 940, 6, orange_dark)
     # raised paw, toes slightly splayed toward the sofa, dark backing edge
