@@ -195,20 +195,29 @@ def fur_strands(cv, cx, cy, scale, rot, tones, seed=0):
             lx = ox + t * ln
             ly = oy + bend * (1 - (2 * t) ** 2) + t * scale * 0.2
             pts.append((cx + lx * ca - ly * sa, cy + lx * sa + ly * ca))
-        cv.curve(pts, 6.5, tones[i % len(tones)])
-        hi = [(x - 1.5, y - 3.0) for x, y in pts]
+        cv.curve(pts, 5, tones[i % len(tones)])
+        hi = [(x - 1.5, y - 2.5) for x, y in pts]
         cv.curve(hi, 2.2, C("#ffd9a8"), alpha=0.9)
+    # one thin stray hair escaping the bundle, so it reads as shed fur
+    stray = []
+    for t in (-0.5, -0.1, 0.35, 0.8):
+        lx = t * scale * 0.95
+        ly = scale * 0.34 + math.sin(t * 3.1 + seed) * scale * 0.1
+        stray.append((cx + lx * ca - ly * sa, cy + lx * sa + ly * ca))
+    cv.curve(stray, 2.5, tones[0], alpha=0.95)
 
 
-def jagged_tear(cv, cx, cy, w, h, edge_rgb, inner_rgb, seed=0):
+def jagged_tear(cv, cx, cy, w, h, edge_rgb, inner_rgb, seed=0, lean=None):
     """Narrow diagonal claw rip: dark jagged interior, pointed ends.
 
-    Only the left edge shows a thin strip of cream lining; the right edge
-    catches a hairline of fabric highlight. No wide pale column, so it can
-    never read as a ribbon or a strip of bacon.
+    The cream lining wraps only ~270 degrees of the outline: the
+    lower-right side is broken open into a dark gap, so a row of rips
+    can never read as a grinning mouth full of teeth. Each rip takes
+    its own lean so neighbouring tears fan at different angles.
     """
     steps = 14
-    lean = h * 0.44            # top shifted right: diagonal claw swipe
+    if lean is None:
+        lean = h * 0.44        # top shifted right: diagonal claw swipe
     left, right = [], []
     for i in range(steps + 1):
         t = i / steps
@@ -229,6 +238,13 @@ def jagged_tear(cv, cx, cy, w, h, edge_rgb, inner_rgb, seed=0):
                for i, (x, y) in enumerate(right)]
     cv.poly(outer_l + outer_r[::-1], edge_rgb)
     cv.poly(left + right[::-1], C("#04181c"))
+    # break the cream outline open on the lower-right: a dark wedge
+    # bites through the lining so the border stops short (~270 deg)
+    gx0, gy0 = right[8]
+    gx1, gy1 = right[11]
+    gx2, gy2 = right[-1]
+    cv.poly([(gx0 - 2, gy0), (gx0 + 11, gy0 + 7), (gx1 + 10, gy1 + 9),
+             (gx2 + 4, gy2 + 6), (gx2 - 3, gy2 - 2)], C("#04181c"))
     # one or two frayed thread ends dangling from the lower tip
     bx, by = left[-2]
     for k in (0, 1):
@@ -238,19 +254,30 @@ def jagged_tear(cv, cx, cy, w, h, edge_rgb, inner_rgb, seed=0):
 
 
 def paw_print(cv, cx, cy, r, rot, rgb):
-    """One cat paw print: cream pad plus four toes, warm-brown shadow
-    offset beneath so it stays readable on the pink rug."""
+    """One cat paw print, sized so it reads as a print, not a bean cluster.
+
+    A single rounded-triangular main pad ~24px wide (r=15) with exactly
+    four small toe ellipses (~9-10px) in a shallow arc ~14px ahead of
+    the pad, toe side pointing along the direction of travel (local -y,
+    rotated by rot). A 3px warm-brown offset shadow underneath lifts
+    the warm-cream print off the pink rug; the pad colour is warmer
+    than the pure-white cotton so prints and stuffing never merge.
+    """
     ca, sa = math.cos(rot), math.sin(rot)
 
     def place(dx, dy):
         return cx + dx * ca - dy * sa, cy + dx * sa + dy * ca
 
-    for ox, oy, col, grow in ((2, 3, C("#a06a3c"), 1.22), (0, 0, rgb, 1.0)):
-        px, py = place(0, r * 0.4)
-        cv.ellipse(px + ox, py + oy, r * 0.8 * grow, r * 0.62 * grow, col)
-        for dx, dy in ((-1.18, -0.5), (-0.42, -1.0), (0.42, -1.0), (1.18, -0.5)):
-            px, py = place(dx * r, dy * r)
-            cv.ellipse(px + ox, py + oy, r * 0.38 * grow, r * 0.5 * grow, col)
+    toes = ((-16, -9), (-5.5, -14), (5.5, -14), (16, -9))
+    for ox, oy, col, grow in ((2, 2, C("#a06a3c"), 1.12), (0, 0, rgb, 1.0)):
+        # rounded-triangle pad: wide base ellipse + narrower top lobe
+        px, py = place(0, 4)
+        cv.ellipse(px + ox, py + oy, 12 * grow, 8.5 * grow, col)
+        px, py = place(0, -2)
+        cv.ellipse(px + ox, py + oy, 8 * grow, 6.5 * grow, col)
+        for dx, dy in toes:
+            px, py = place(dx, dy)
+            cv.ellipse(px + ox, py + oy, 4.8 * grow, 5.5 * grow, col)
 
 
 def soft_pillow(cv, cx, cy, w, h, ang, base, light, piping):
@@ -446,11 +473,12 @@ def draw():
         cv.poly(pts, ear_dent)
         cv.curve([(bx, 594), (bx - sgn * 6, 556), (tx + sgn * 14, 538),
                   (tx, 529), (tx - sgn * 16, 540)], 5, C("#2b8a91"))
-    # tail groove curling up the right side, tip bending back left
-    cv.curve([(612, 670), (650, 652), (652, 616), (630, 594)], 22, dent)
-    cv.curve([(626, 678), (662, 656), (664, 618), (642, 596)], 5,
-             C("#2b8a91"), alpha=0.85)
-    cv.poly([(638, 622), (662, 614), (650, 640)], teal_seat)  # notch in tail curve
+    # tail groove curling up the right side and wrapping out past the
+    # dent's edge toward the lower right (~25px longer), its fabric
+    # rim thickened to 8.5px so the tail sweep survives at thumbnail
+    cv.curve([(630, 694), (664, 668), (660, 622), (632, 594)], 24, dent)
+    cv.curve([(648, 702), (680, 670), (674, 620), (644, 596)], 8.5,
+             C("#2b8a91"), alpha=0.9)
     cv.ellipse(530, 654, 82, 28, C("#0d3d42"))               # soft inner shading
     cv.ellipse(530, 662, 58, 18, C("#11484e"))               # deepest part catches light
     # rim of compressed fabric squeezed up around the hollow, mid-teal
@@ -462,10 +490,20 @@ def draw():
     # three diagonal claw rips (upper-right to lower-left) across the
     # front edge of the right seat cushion, right beside the dent;
     # cotton anchored at both ends of every rip, never floating
-    for i, sx in enumerate((466, 508, 550)):
-        jagged_tear(cv, sx, 652, 34, 80, C("#ffe9bd"), C("#fff7e2"), seed=i + 1)
-    for cx_, cy_, r_ in ((480, 616, 11), (522, 614, 12), (564, 616, 11),
-                         (452, 690, 13), (494, 692, 14), (536, 690, 12)):
+    # three rips, all different: lengths ~55/80/70, widths 30/36/26,
+    # fanning at three different angles, never parallel or equidistant
+    jagged_tear(cv, 458, 648, 30, 55, C("#ffe9bd"), C("#fff7e2"),
+                seed=1, lean=10)
+    jagged_tear(cv, 506, 654, 36, 80, C("#ffe9bd"), C("#fff7e2"),
+                seed=2, lean=38)
+    jagged_tear(cv, 554, 646, 26, 70, C("#ffe9bd"), C("#fff7e2"),
+                seed=3, lean=20)
+    # upper ends: just two small asymmetric cream nubs (8-10px), at
+    # different heights, so no row of white "teeth" can form
+    cv.ellipse(476, 622, 5, 4, C("#fff4e0"))
+    cv.ellipse(560, 610, 4.5, 3.5, C("#fff4e0"))
+    # lower ends: bursting cotton at two spots only, different sizes
+    for cx_, cy_, r_ in ((486, 694, 14), (542, 684, 10)):
         blob(cv, cx_, cy_, r_, white)
         blob(cv, cx_ - 3, cy_ - 4, r_ * 0.55, C("#f2ede2"))
 
@@ -474,29 +512,37 @@ def draw():
     fur_strands(cv, 446, 594, 34, 0.4, (orange_light, orange), seed=1)
     fur_strands(cv, 616, 590, 34, -0.6, (orange, orange_light), seed=2)
     fur_strands(cv, 408, 666, 28, 0.25, (orange_light, orange), seed=3)
-    fur_strands(cv, 522, 814, 30, 0.15, (orange, orange_light), seed=5)
+    # fourth bundle on the seat cushion's front edge, not the floor:
+    # the rug carries the paw-print trail alone
+    fur_strands(cv, 440, 720, 28, 0.15, (orange, orange_light), seed=5)
 
     # ===== EVIDENCE 4: the one cushion flipped onto the floor, corner torn =====
     cv.ellipse(324, 918, 140, 24, C("#8a5a33"), alpha=0.4)
     soft_pillow(cv, 324, 852, 232, 146, -0.1, C("#d9a441"), C("#e9b95c"),
                 C("#b97f2e"))
-    for dx_, dy_ in ((272, 828), (338, 820), (306, 870)):
-        cv.ellipse(dx_, dy_, 9, 8, cream)
+    # one centred button, matching the pink pillow on the sofa
+    cv.ellipse(324, 852, 9, 9, C("#b97f2e"))
+    cv.ellipse(324, 852, 4, 4, cream)
     # torn corner (right edge): narrow dark split, white stuffing bursting out
     jagged_tear(cv, 428, 842, 21, 58, C("#ffe9bd"), C("#fff7e2"), seed=9)
+    # small cream lining flap peeking out below the bursting cotton
+    cv.poly([(408, 862), (442, 870), (430, 890), (404, 882)], C("#fff4e0"))
+    # 3px torn V notch bitten into the right edge above the split
+    cv.curve([(430, 804), (418, 816), (432, 828)], 3, C("#8a5a14"))
     blob(cv, 436, 838, 22, white)
     blob(cv, 431, 831, 12, C("#f2ede2"))
     blob(cv, 456, 866, 14, white)
     cv.set_transform(1.0, 0, 0)
 
-    # ===== EVIDENCE 5: cream paw-print trail from the flipped cushion
-    # across the pink rug toward the cat, toes pointing at the culprit =====
-    for px_, py_, pr in ((482, 954, 15), (528, 938, 16),
-                         (570, 922, 16), (608, 904, 17)):
-        paw_print(cv, px_, py_, pr, 1.0, C("#ffe9bd"))
-    # just two stray cotton tufts left loose on the rug
-    blob(cv, 452, 922, 9, white)
-    blob(cv, 500, 966, 8, white)
+    # ===== EVIDENCE 5: exactly three warm-cream paw prints stepping
+    # along the thread's arc from the flipped cushion's tear toward
+    # the cat's raised paw, ~85px apart, each rotated a little more
+    # upright so the trail visibly bends in toward the paw =====
+    for px_, py_, prot in ((468, 920, 1.3), (550, 930, 1.08),
+                           (622, 894, 0.82)):
+        paw_print(cv, px_, py_, 15, prot, C("#ffdfae"))
+    # a single stray cotton tuft left loose on the rug, clear of the trail
+    blob(cv, 452, 966, 8, white)
 
     # cat bowl, lower left: teal body, cream rim, a few kibble pieces
     cv.ellipse(122, 962, 66, 14, C("#8a5a33"), alpha=0.4)
@@ -546,24 +592,28 @@ def draw():
     cv.line(cat_x - 142, 788, cat_x - 110, 812, 10, orange_dark)  # forearm stripe
     cv.ellipse(cat_x + 10, 812, 42, 32, C("#ffd9a8"))  # chest fluff, ~20% smaller
     cv.line(cat_x + 24, 842, cat_x + 24, 940, 6, orange_dark)
-    # raised paw, toes slightly splayed toward the sofa, dark backing edge
+    # raised paw rebuilt as a paw, not petals: three separate orange
+    # toe bumps (~18px) fanned toward the sofa with orange gaps left
+    # between them, one pink pad (~14px) below, and three cream claw
+    # triangles (~12px) pointing left at the thread. No ticks or beans
+    # inside the pad.
     paw_x, paw_y = cat_x - 164, 848
     cv.ellipse(paw_x - 3, paw_y + 3, 37, 33, orange_dark)
-    for tx, ty in ((-30, -20), (-38, -2), (-34, 17), (-18, 30)):
-        cv.ellipse(paw_x + tx, paw_y + ty, 13, 12, orange_light)
     cv.ellipse(paw_x, paw_y, 34, 30, orange_light)
-    for tx, ty in ((-30, -20), (-38, -2), (-34, 17)):
-        cv.ellipse(paw_x + tx, paw_y + ty, 6, 5.5, pink)       # toe beans
-    cv.ellipse(paw_x - 8, paw_y + 4, 11, 9, pink)              # main pad
-    # dark gaps split the toes; small pale claw tips point left,
-    # toward the fabric thread the paw has just been caught with
-    for gx, gy in ((-36, -11), (-39, 8), (-28, 25)):
-        cv.line(paw_x + gx, paw_y + gy, paw_x + gx + 13, paw_y + gy + 2,
-                4, orange_dark)
-    for tx, ty in ((-30, -20), (-38, -2), (-34, 17), (-18, 30)):
-        cv.poly([(paw_x + tx - 10, paw_y + ty - 4),
-                 (paw_x + tx - 24, paw_y + ty + 1),
-                 (paw_x + tx - 10, paw_y + ty + 6)], cream)
+    toe_bumps = ((-24, -21), (-33, 0), (-24, 21))
+    for tx, ty in toe_bumps:
+        cv.ellipse(paw_x + tx, paw_y + ty, 9, 9, orange)
+    # orange gaps wedged between the toe bumps keep them separate
+    for gx, gy in ((-31, -11), (-31, 11)):
+        cv.poly([(paw_x + gx - 7, paw_y + gy), (paw_x + gx + 12, paw_y + gy - 5),
+                 (paw_x + gx + 12, paw_y + gy + 5)], orange_light)
+    # one pink pad below the toes
+    cv.ellipse(paw_x - 6, paw_y + 13, 7, 6, pink)
+    # three cream claw triangles, tips toward the thread
+    for tx, ty in toe_bumps:
+        cv.poly([(paw_x + tx - 7, paw_y + ty - 4.5),
+                 (paw_x + tx - 19, paw_y + ty + 1),
+                 (paw_x + tx - 7, paw_y + ty + 5.5)], cream)
     # tucked right paw
     cv.ellipse(cat_x + 26, 956, 32, 20, orange_light)
     for px in (cat_x + 13, cat_x + 26, cat_x + 39):
