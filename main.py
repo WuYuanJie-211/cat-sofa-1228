@@ -22,6 +22,23 @@ class Canvas:
     def __init__(self, w, h):
         self.w, self.h = w, h
         self.buf = bytearray(w * h * 3)
+        self.scale = 1.0
+        self.pivot = (0.0, 0.0)
+
+    def set_transform(self, scale, px, py):
+        """Scale subsequent drawing about a pivot (subject enlargement)."""
+        self.scale = scale
+        self.pivot = (px, py)
+
+    def _t(self, x, y):
+        s = self.scale
+        if s == 1.0:
+            return x, y
+        px, py = self.pivot
+        return px + (x - px) * s, py + (y - py) * s
+
+    def _s(self, v):
+        return v * self.scale
 
     def _px(self, x, y, rgb, alpha):
         if 0 <= x < self.w and 0 <= y < self.h:
@@ -36,12 +53,16 @@ class Canvas:
                 self.buf[i + 2] = int(self.buf[i + 2] * b + rgb[2] * a)
 
     def rect(self, x0, y0, x1, y1, rgb, alpha=1.0):
+        x0, y0 = self._t(x0, y0)
+        x1, y1 = self._t(x1, y1)
         x0, y0, x1, y1 = int(x0 * SS), int(y0 * SS), int(x1 * SS), int(y1 * SS)
         for y in range(max(0, y0), min(self.h, y1)):
             for x in range(max(0, x0), min(self.w, x1)):
                 self._px(x, y, rgb, alpha)
 
     def ellipse(self, cx, cy, rx, ry, rgb, alpha=1.0):
+        cx, cy = self._t(cx, cy)
+        rx, ry = self._s(rx), self._s(ry)
         cx, cy, rx, ry = cx * SS, cy * SS, rx * SS, ry * SS
         x0, x1 = int(cx - rx), int(cx + rx) + 1
         y0, y1 = int(cy - ry), int(cy + ry) + 1
@@ -59,6 +80,8 @@ class Canvas:
         # (this method is only used where inner redraw follows)
 
     def ring(self, cx, cy, rx, ry, width, rgb, alpha=1.0):
+        cx, cy = self._t(cx, cy)
+        rx, ry, width = self._s(rx), self._s(ry), self._s(width)
         cx, cy, rx, ry, width = cx * SS, cy * SS, rx * SS, ry * SS, width * SS
         x0, x1 = int(cx - rx - width), int(cx + rx + width) + 1
         y0, y1 = int(cy - ry - width), int(cy + ry + width) + 1
@@ -69,6 +92,9 @@ class Canvas:
                     self._px(x, y, rgb, alpha)
 
     def rrect(self, x0, y0, x1, y1, r, rgb, alpha=1.0):
+        x0, y0 = self._t(x0, y0)
+        x1, y1 = self._t(x1, y1)
+        r = self._s(r)
         x0, y0, x1, y1, r = x0 * SS, y0 * SS, x1 * SS, y1 * SS, r * SS
         for y in range(max(0, int(y0)), min(self.h, int(y1) + 1)):
             for x in range(max(0, int(x0)), min(self.w, int(x1) + 1)):
@@ -78,7 +104,7 @@ class Canvas:
                     self._px(x, y, rgb, alpha)
 
     def poly(self, pts, rgb, alpha=1.0):
-        pts = [(x * SS, y * SS) for x, y in pts]
+        pts = [(x * SS, y * SS) for x, y in (self._t(px, py) for px, py in pts)]
         ys = [p[1] for p in pts]
         y0, y1 = int(min(ys)), int(max(ys)) + 1
         n = len(pts)
@@ -95,6 +121,9 @@ class Canvas:
                     self._px(x, y, rgb, alpha)
 
     def line(self, x0, y0, x1, y1, width, rgb, alpha=1.0):
+        x0, y0 = self._t(x0, y0)
+        x1, y1 = self._t(x1, y1)
+        width = self._s(width)
         x0, y0, x1, y1, width = x0 * SS, y0 * SS, x1 * SS, y1 * SS, width * SS
         pad = width
         bx0, bx1 = int(min(x0, x1) - pad), int(max(x0, x1) + pad) + 1
@@ -118,6 +147,98 @@ def blob(cv, cx, cy, r, rgb, alpha=1.0):
     for dx, dy, rr in ((0, 0, 1.0), (-0.7, 0.25, 0.65), (0.7, 0.2, 0.7),
                        (-0.35, -0.45, 0.6), (0.4, -0.4, 0.62), (0, 0.45, 0.7)):
         cv.ellipse(cx + dx * r, cy + dy * r, rr * r, rr * r * 0.85, rgb, alpha)
+
+
+def fur_clump(cv, cx, cy, r, rot, base, light, dark):
+    """Soft irregular shed-fur clump: rotated overlapping puffs + hair wisps.
+
+    Deliberately blobby (no spikes) so it never reads as a crown or flame.
+    """
+    ca, sa = math.cos(rot), math.sin(rot)
+    puffs = ((0.0, 0.0, 0.95), (-0.72, 0.28, 0.66), (0.74, 0.22, 0.7),
+             (-0.4, -0.42, 0.58), (0.42, -0.4, 0.62), (0.05, 0.5, 0.68),
+             (-0.95, -0.15, 0.45), (0.98, -0.28, 0.42))
+    for i, (dx, dy, rr) in enumerate(puffs):
+        px = cx + (dx * ca - dy * sa) * r
+        py = cy + (dx * sa + dy * ca) * r * 0.78
+        cv.ellipse(px, py, rr * r, rr * r * 0.72, base if i % 3 == 0 else light)
+    # a few pale hair wisps lying across the clump (no dark striping)
+    for k in (-1, 0, 1):
+        off = k * r * 0.34
+        pts = []
+        for t in (-1.0, -0.45, 0.15, 0.75, 1.15):
+            lx = t * r * 0.95
+            ly = off + math.sin(t * 2.1 + k) * r * 0.14
+            pts.append((cx + lx * ca - ly * sa, cy + (lx * sa + ly * ca) * 0.78))
+        cv.curve(pts, 3, base, alpha=0.5)
+
+
+def jagged_tear(cv, cx, cy, w, h, edge_rgb, inner_rgb, seed=0):
+    """Vertical jagged rip: bright torn lining showing through dark fabric."""
+    steps = 7
+    left, right = [], []
+    for i in range(steps + 1):
+        t = i / steps
+        y = cy - h / 2 + t * h
+        bulge = math.sin(t * math.pi)          # widest in the middle
+        wob = ((i * 37 + seed * 13) % 5 - 2) * 2.2
+        left.append((cx - w / 2 * (0.35 + 0.65 * bulge) + wob, y))
+        right.append((cx + w / 2 * (0.35 + 0.65 * bulge) - wob, y))
+    cv.poly(left + right[::-1], edge_rgb)
+    inner_l = [(x + w * 0.16, y) for x, y in left]
+    inner_r = [(x - w * 0.16, y) for x, y in right]
+    cv.poly(inner_l + inner_r[::-1], inner_rgb)
+    # dark slit down the middle so it reads as a tear, not a pale column
+    slit = [(cx + ((i * 29 + seed * 7) % 5 - 2) * 1.6,
+             cy - h / 2 + i / steps * h) for i in range(steps + 1)]
+    cv.curve(slit, max(4.0, w * 0.14), C("#0d3d42"))
+
+
+def paw_print(cv, cx, cy, r, rot, rgb):
+    """One cat paw print: pad plus four toes, rotated as a unit."""
+    ca, sa = math.cos(rot), math.sin(rot)
+
+    def place(dx, dy):
+        return cx + dx * ca - dy * sa, cy + dx * sa + dy * ca
+
+    px, py = place(0, r * 0.35)
+    cv.ellipse(px, py, r * 0.95, r * 0.72, rgb, alpha=0.9)
+    for dx, dy in ((-1.05, -0.55), (-0.38, -0.95), (0.38, -0.95), (1.05, -0.55)):
+        px, py = place(dx * r, dy * r)
+        cv.ellipse(px, py, r * 0.42, r * 0.55, rgb, alpha=0.9)
+
+
+def soft_pillow(cv, cx, cy, w, h, ang, base, light, piping):
+    """Squashy pillow: pinched corners, piped seam, inner panel, wrinkles."""
+    ca, sa = math.cos(ang), math.sin(ang)
+
+    def shape(scale_w, scale_h, pinch):
+        pts = []
+        for i in range(40):
+            t = i / 40 * 2 * math.pi
+            # superellipse-ish outline, corners pulled in by the pinch
+            x = math.copysign(abs(math.cos(t)) ** 0.55, math.cos(t)) * w / 2
+            y = math.copysign(abs(math.sin(t)) ** 0.55, math.sin(t)) * h / 2
+            corner = abs(math.cos(t) * math.sin(t)) * 2  # 1 at corners
+            x *= scale_w * (1 - pinch * corner * 0.05)
+            y *= scale_h * (1 - pinch * corner * 0.08)
+            pts.append((cx + x * ca - y * sa, cy + x * sa + y * ca))
+        return pts
+
+    cv.poly(shape(1.0, 1.0, 1.0), base)
+    seam = shape(0.93, 0.9, 1.0)
+    cv.curve(seam + [seam[0]], 6, piping)
+    cv.poly(shape(0.84, 0.78, 0.7), light)
+    # squeeze wrinkles fanning from two corners
+    for sx, sy in ((-0.42, -0.4), (0.42, 0.4)):
+        for spread in (-0.22, 0.0, 0.22):
+            x0, y0 = sx * w, sy * h
+            x1, y1 = (sx * 0.35 + spread) * w, (sy * 0.3 - spread * 0.6) * h
+            cv.curve([(cx + x0 * ca - y0 * sa, cy + x0 * sa + y0 * ca),
+                      (cx + ((x0 + x1) / 2) * ca - ((y0 + y1) / 2 + 6) * sa,
+                       cy + ((x0 + x1) / 2) * sa + ((y0 + y1) / 2 + 6) * ca),
+                      (cx + x1 * ca - y1 * sa, cy + x1 * sa + y1 * ca)],
+                     4, piping, alpha=0.35)
 
 
 def draw():
@@ -161,30 +282,23 @@ def draw():
     cv.ring(500, 878, 400, 105, 7, rug_edge, alpha=0.8)
 
     # ---- window (upper right) ----
-    cv.rrect(806, 56, 990, 330, 14, C("#8a5a33"))
-    cv.rrect(822, 72, 974, 314, 8, C("#bfe3f2"))
-    cv.ellipse(925, 130, 34, 34, C("#ffd94d"))
-    cv.ellipse(872, 250, 70, 34, C("#9fd08a"))
-    cv.ellipse(950, 268, 62, 30, C("#7fb96e"))
-    cv.rect(892, 72, 904, 314, C("#8a5a33"))
-    cv.rect(822, 186, 974, 198, C("#8a5a33"))
-    cv.poly([(806, 56), (856, 56), (842, 340), (806, 340)], C("#d96f4e"))
-    cv.poly([(990, 56), (946, 56), (958, 340), (990, 340)], C("#d96f4e"))
+    cv.rrect(806, 56, 990, 330, 14, C("#a07a52"))
+    cv.rrect(822, 72, 974, 314, 8, C("#d7e8ec"))
+    cv.ellipse(925, 130, 30, 30, C("#f2df9e"))
+    cv.ellipse(872, 252, 70, 32, C("#c2d6b4"))
+    cv.ellipse(950, 270, 62, 28, C("#aec9a2"))
+    cv.rect(892, 72, 904, 314, C("#a07a52"))
+    cv.rect(822, 186, 974, 198, C("#a07a52"))
+    cv.poly([(806, 56), (852, 56), (840, 340), (806, 340)], C("#dfa184"))
+    cv.poly([(990, 56), (950, 56), (960, 340), (990, 340)], C("#dfa184"))
 
     # ---- picture frames (no text) ----
-    cv.rrect(96, 84, 330, 268, 10, wood)
-    cv.rrect(112, 100, 314, 252, 6, C("#cfe8dd"))
-    cv.ellipse(268, 142, 26, 26, C("#ffd94d"))
-    cv.poly([(112, 252), (190, 150), (258, 252)], green_dark)
-    cv.poly([(200, 252), (268, 168), (314, 252)], green)
-    cv.rrect(368, 104, 500, 236, 10, wood)
-    cv.rrect(382, 118, 486, 222, 6, C("#f9e2c8"))
-    cv.ellipse(434, 168, 30, 34, orange)          # tiny cat portrait
-    cv.poly([(410, 146), (416, 118), (434, 140)], orange)
-    cv.poly([(458, 146), (452, 118), (434, 140)], orange)
-    cv.ellipse(422, 164, 5, 7, ink)
-    cv.ellipse(446, 164, 5, 7, ink)
-    cv.ellipse(434, 178, 5, 4, pink)
+    cv.rrect(96, 84, 330, 268, 10, C("#a07a52"))
+    cv.rrect(112, 100, 314, 252, 6, C("#e2ece0"))
+    cv.ellipse(268, 142, 24, 24, C("#f2df9e"))
+    cv.poly([(112, 252), (190, 156), (258, 252)], C("#9db894"))
+    cv.poly([(200, 252), (268, 174), (314, 252)], C("#b3c8a6"))
+    # (cat portrait removed: it stole the joke's pixels; clock sits here now)
 
     # ---- floor lamp (left) ----
     cv.line(52, 330, 52, 790, 10, C("#5a4632"))
@@ -207,11 +321,12 @@ def draw():
         for vy in (168, 198, 228):
             cv.ellipse(vx - 14, vy, 15, 8, green)
             cv.ellipse(vx + 12, vy + 12, 14, 8, green_dark)
-    cv.ellipse(700, 150, 52, 52, wood)
-    cv.ellipse(700, 150, 43, 43, cream)
-    cv.line(700, 150, 700, 118, 8, ink)
-    cv.line(700, 150, 726, 162, 8, ink)
-    cv.ellipse(700, 150, 7, 7, C("#d94f4f"))
+    # wall clock moved left, clear of the hanging plant (no numerals)
+    cv.ellipse(442, 176, 50, 50, C("#a07a52"))
+    cv.ellipse(442, 176, 41, 41, cream)
+    cv.line(442, 176, 442, 146, 8, ink)
+    cv.line(442, 176, 466, 188, 8, ink)
+    cv.ellipse(442, 176, 7, 7, C("#d94f4f"))
 
     # ---- side table + mug (far right) ----
     cv.rrect(906, 560, 1010, 584, 8, wood)
@@ -221,7 +336,8 @@ def draw():
     cv.ring(990, 537, 14, 15, 7, C("#d94f4f"))
     cv.ellipse(960, 518, 20, 6, C("#7a4a28"))
 
-    # ================= SOFA =================
+    # ================= SOFA (subject scaled up ~8% for evidence pixels) ====
+    cv.set_transform(1.08, 395, 655)
     # shadow
     cv.ellipse(410, 806, 360, 42, C("#8a5a33"), alpha=0.45)
     # legs
@@ -257,56 +373,68 @@ def draw():
     cv.poly([(84, 520), (168, 500), (176, 700), (150, 726), (128, 694), (106, 724), (88, 688)], mustard)
     cv.line(92, 580, 172, 562, 10, C("#c97e22"))
     cv.line(94, 640, 174, 622, 10, C("#c97e22"))
-    # remaining pillow on sofa (squashed, left seat, leaning)
-    cv.poly([(214, 492), (330, 470), (352, 586), (236, 608)], C("#e2725b"))
-    cv.poly([(232, 506), (322, 488), (338, 574), (248, 592)], C("#ec8a70"))
-    for dx_, dy_ in ((262, 522), (302, 514), (272, 556), (312, 548)):
-        cv.ellipse(dx_, dy_, 11, 11, cream)
+    # remaining pillow on sofa (soft, squashed into the left seat corner)
+    soft_pillow(cv, 282, 542, 152, 118, -0.14, C("#e2725b"), C("#ec8a70"),
+                C("#c65b45"))
+    for dx_, dy_ in ((254, 522), (304, 514), (264, 560), (312, 552)):
+        cv.ellipse(dx_, dy_, 8, 8, cream)
 
     # ===== EVIDENCE 1: cat-shaped dent pressed into right seat cushion =====
     dent = C("#0d3d42")
+    # cushion top edge sags under the remembered weight (3-D hollow, not a hole)
+    cv.ellipse(530, 592, 118, 30, C("#11484e"))
+    cv.curve([(424, 600), (478, 618), (582, 618), (636, 600)], 7, C("#2b8a91"))
     cv.ellipse(530, 640, 104, 42, dent)                      # body imprint
-    cv.ellipse(530, 602, 52, 34, dent)                       # head imprint
-    cv.poly([(488, 590), (494, 548), (520, 580)], dent)      # ear L
-    cv.poly([(572, 590), (566, 548), (540, 580)], dent)      # ear R
-    cv.curve([(628, 656), (656, 640), (648, 616)], 20, dent)  # tail imprint
-    cv.ellipse(530, 652, 84, 30, C("#11484e"))               # soft inner shading
-    cv.ellipse(498, 644, 17, 10, C("#0a3238"))               # paw prints in dent
-    cv.ellipse(562, 644, 17, 10, C("#0a3238"))
-    cv.ring(530, 640, 104, 42, 6, C("#2b8a91"))               # rim light of dent
+    cv.ellipse(530, 600, 54, 38, dent)                       # head imprint
+    cv.poly([(482, 594), (486, 528), (524, 576)], dent)      # ear L, clear point
+    cv.poly([(578, 594), (574, 528), (536, 576)], dent)      # ear R, clear point
+    cv.curve([(624, 660), (658, 642), (650, 610)], 22, dent)  # tail imprint
+    cv.poly([(640, 628), (664, 622), (652, 646)], teal_seat)  # notch in tail curve
+    cv.ellipse(530, 654, 82, 28, C("#11484e"))               # soft inner shading
+    cv.ellipse(530, 662, 58, 18, C("#15525a"))               # deepest part catches light
+    # subtle rim of compressed fabric squeezed up around the hollow
+    cv.ring(530, 642, 110, 45, 6, C("#22757b"))
+    cv.curve([(458, 624), (494, 610), (530, 606), (566, 610), (602, 624)],
+             6, C("#35a3ab"))  # top rim light
 
-    # ===== EVIDENCE 2: three big claw rips down the seat front, cotton out =====
-    for sx in (452, 486, 520):
-        cv.curve([(sx, 684), (sx - 9, 714), (sx - 5, 748)], 20, C("#08303a"))
-    for cx_, cy_, r_ in ((448, 720, 20), (484, 736, 23), (518, 712, 18)):
+    # ===== EVIDENCE 2: claw rips torn open, bright lining + cotton bursting =====
+    # three big jagged tears down the seat front: cream lining on dark teal
+    for i, sx in enumerate((448, 492, 536)):
+        jagged_tear(cv, sx, 714, 44, 76, C("#ffe9bd"), C("#fff7e2"), seed=i + 1)
+    for cx_, cy_, r_ in ((448, 748, 16), (494, 756, 18), (538, 744, 15)):
         blob(cv, cx_, cy_, r_, white)
         blob(cv, cx_ - 3, cy_ - 4, r_ * 0.55, C("#f2ede2"))
-    # matching rips on the front of the right arm (left of the cat's head)
-    for sx in (664, 688):
-        cv.line(sx, 542, sx - 10, 636, 18, C("#08303a"))
-    blob(cv, 668, 594, 20, white)
-    blob(cv, 664, 588, 11, C("#f2ede2"))
+    # matching rips on the front of the right arm, cream/orange bright edges
+    for i, sx in enumerate((662, 692)):
+        jagged_tear(cv, sx, 596, 30, 96, orange_light, C("#fff0cf"), seed=i + 4)
+    blob(cv, 678, 636, 16, white)
+    blob(cv, 674, 630, 9, C("#f2ede2"))
 
-    # ===== EVIDENCE 3: flat orange fur tufts ringing the dent, trailing off =====
-    for cx_, cy_, r_ in ((428, 606, 22), (632, 592, 20), (442, 662, 20),
-                         (620, 676, 22), (676, 724, 20), (716, 786, 19),
-                         (752, 842, 18)):
-        for k in range(-5, 6):
-            sway = (k % 3 - 1) * 7
-            cv.curve([(cx_ + k * 5, cy_ + 5), (cx_ + k * 6 + sway, cy_ - r_ * 0.35),
-                      (cx_ + k * 8 + sway * 1.6, cy_ - r_ * 0.72)], 5,
-                     orange_light if k % 2 else orange)
-        cv.ellipse(cx_, cy_ + 4, r_ * 1.05, r_ * 0.3, orange)
+    # ===== EVIDENCE 3: soft shed-fur clumps in the dent, trailing to the cat =====
+    for cx_, cy_, r_, rot in ((452, 622, 20, 0.4), (612, 618, 19, -0.7),
+                              (448, 668, 21, 1.2), (616, 672, 20, 0.15),
+                              (530, 686, 19, -1.4), (664, 726, 20, 0.8),
+                              (706, 788, 19, -0.3), (748, 844, 18, 0.55)):
+        fur_clump(cv, cx_, cy_, r_, rot, orange, orange_light, orange_dark)
 
-    # ===== EVIDENCE 4: cushion flipped onto the floor =====
-    cv.ellipse(312, 900, 132, 24, C("#8a5a33"), alpha=0.4)
-    cv.poly([(246, 900), (434, 876), (434, 902), (246, 926)], C("#b97f2e"))
-    cv.poly([(214, 806), (396, 786), (434, 876), (246, 900)], C("#d9a441"))
-    cv.poly([(234, 818), (388, 800), (416, 866), (260, 886)], C("#e9b95c"))
-    for dx_, dy_ in ((282, 832), (340, 824), (296, 862), (354, 854)):
-        cv.ellipse(dx_, dy_, 10, 9, cream)
-    blob(cv, 428, 820, 19, white)  # cotton leaking from its corner
-    blob(cv, 424, 814, 10, C("#f2ede2"))
+    # ===== EVIDENCE 4: the one cushion flipped onto the floor, corner torn =====
+    cv.ellipse(324, 918, 140, 24, C("#8a5a33"), alpha=0.4)
+    soft_pillow(cv, 324, 852, 232, 146, -0.1, C("#d9a441"), C("#e9b95c"),
+                C("#b97f2e"))
+    for dx_, dy_ in ((272, 828), (338, 820), (286, 868), (352, 860)):
+        cv.ellipse(dx_, dy_, 9, 8, cream)
+    # torn corner (right edge): jagged cream split, white stuffing bursting out
+    jagged_tear(cv, 428, 842, 32, 56, C("#ffe9bd"), C("#fff7e2"), seed=9)
+    blob(cv, 436, 838, 22, white)
+    blob(cv, 431, 831, 12, C("#f2ede2"))
+    blob(cv, 456, 866, 14, white)
+    cv.set_transform(1.0, 0, 0)
+
+    # ===== EVIDENCE 5: orange paw prints crossing the carpet to the cat =====
+    paw_print(cv, 622, 858, 20, 0.5, orange_dark)
+    paw_print(cv, 652, 906, 21, 0.35, orange_dark)
+    blob(cv, 626, 940, 15, white)      # stray cotton dropped on the carpet
+    blob(cv, 622, 934, 8, C("#f2ede2"))
 
     # yarn ball + loose strand (daily detail, lower left)
     cv.ellipse(120, 918, 46, 42, C("#7a5fd0"))
@@ -316,6 +444,7 @@ def draw():
 
     # ================= THE CAT (foreground right, innocent) =================
     cat_x = 838
+    cv.set_transform(1.05, cat_x, 815)
     # shadow
     cv.ellipse(cat_x, 962, 150, 30, C("#8a5a33"), alpha=0.45)
     # tail base disappearing behind the haunch (front curl drawn later)
@@ -332,10 +461,13 @@ def draw():
     for sx, sy, ex, ey in ((742, 744, 776, 756), (738, 802, 772, 812),
                            (934, 744, 900, 756), (938, 802, 904, 812)):
         cv.line(sx, sy, ex, ey, 12, orange_dark)
-    # front legs pressed neatly together (very well-behaved)
-    cv.rrect(cat_x - 52, 806, cat_x - 6, 952, 22, orange)
-    cv.rrect(cat_x + 6, 806, cat_x + 52, 952, 22, orange)
-    cv.line(cat_x, 820, cat_x, 940, 6, orange_dark)
+    # front legs pressed neatly together, tapering into the chest fluff
+    cv.poly([(cat_x - 54, 796), (cat_x - 4, 796), (cat_x - 12, 950),
+             (cat_x - 44, 950)], orange)
+    cv.poly([(cat_x + 4, 796), (cat_x + 54, 796), (cat_x + 44, 950),
+             (cat_x + 12, 950)], orange)
+    cv.ellipse(cat_x, 812, 58, 42, C("#ffd9a8"))   # chest fluff swallows leg tops
+    cv.line(cat_x, 838, cat_x, 942, 6, orange_dark)
     # front paws
     cv.ellipse(cat_x - 29, 956, 34, 20, orange_light)
     cv.ellipse(cat_x + 29, 956, 34, 20, orange_light)
@@ -344,64 +476,84 @@ def draw():
     # hind paws peeking out
     cv.ellipse(cat_x - 128, 946, 42, 22, orange_light)
     cv.ellipse(cat_x + 128, 946, 42, 22, orange_light)
-    # head
+    # head, tilted ~6 degrees: "who, me?" (features rotated about head centre)
+    tilt = math.radians(6)
+    tca, tsa = math.cos(tilt), math.sin(tilt)
+
+    def R(x, y):
+        dx, dy = x - cat_x, y - 596
+        return cat_x + dx * tca - dy * tsa, 596 + dx * tsa + dy * tca
+
     cv.ellipse(cat_x, 596, 122, 108, orange)
     # ears, upright and alert
-    cv.poly([(cat_x - 108, 556), (cat_x - 96, 428), (cat_x - 30, 512)], orange)
-    cv.poly([(cat_x + 108, 556), (cat_x + 96, 428), (cat_x + 30, 512)], orange)
-    cv.poly([(cat_x - 92, 540), (cat_x - 86, 462), (cat_x - 48, 516)], pink)
-    cv.poly([(cat_x + 92, 540), (cat_x + 86, 462), (cat_x + 48, 516)], pink)
-    # forehead stripes
-    for off in (-44, -15, 15, 44):
-        cv.line(cat_x + off, 500, cat_x + off * 0.8, 542, 11, orange_dark)
+    cv.poly([R(cat_x - 108, 556), R(cat_x - 96, 428), R(cat_x - 30, 512)], orange)
+    cv.poly([R(cat_x + 108, 556), R(cat_x + 96, 428), R(cat_x + 30, 512)], orange)
+    cv.poly([R(cat_x - 92, 540), R(cat_x - 86, 462), R(cat_x - 48, 516)], pink)
+    cv.poly([R(cat_x + 92, 540), R(cat_x + 86, 462), R(cat_x + 48, 516)], pink)
+    # forehead M marking only (no diagonal stripes: they read as angry brows)
+    for off in (-20, 0, 20):
+        cv.line(*R(cat_x + off, 498), *R(cat_x + off * 0.85, 532), 10, orange_dark)
     # cream muzzle
-    cv.ellipse(cat_x, 656, 66, 46, C("#ffe7c4"))
-    # HUGE innocent eyes, gazing up at the viewer
+    mx, my = R(cat_x, 656)
+    cv.ellipse(mx, my, 66, 46, C("#ffe7c4"))
+    # HUGE innocent eyes, pupils lifted to the viewer, one small highlight
     for ex in (cat_x - 52, cat_x + 52):
-        cv.ellipse(ex, 596, 34, 40, white)
-        cv.ellipse(ex, 588, 25, 31, C("#2e7d4f"))
-        cv.ellipse(ex, 586, 14, 20, ink)
-        cv.ellipse(ex - 8, 572, 8, 8, white)
-        cv.ellipse(ex + 9, 600, 5, 5, white)
-    # raised brows = pure innocence
-    cv.curve([(cat_x - 84, 540), (cat_x - 52, 528), (cat_x - 22, 540)], 8, orange_dark)
-    cv.curve([(cat_x + 22, 540), (cat_x + 52, 528), (cat_x + 84, 540)], 8, orange_dark)
+        wx, wy = R(ex, 596)
+        cv.ellipse(wx, wy, 34, 40, white)
+        ix, iy = R(ex, 584)
+        cv.ellipse(ix, iy, 25, 31, C("#2e7d4f"))
+        px_, py_ = R(ex, 580)
+        cv.ellipse(px_, py_, 14, 20, ink)
+        hx, hy = R(ex - 7, 568)
+        cv.ellipse(hx, hy, 4.5, 4.5, white)
+    # worried arcs, inner ends raised (/ \): pleading, not angry
+    cv.curve([R(cat_x - 86, 554), R(cat_x - 54, 536), R(cat_x - 24, 524)],
+             8, orange_dark)
+    cv.curve([R(cat_x + 24, 524), R(cat_x + 54, 536), R(cat_x + 86, 554)],
+             8, orange_dark)
     # nose + tiny w mouth
-    cv.poly([(cat_x - 13, 640), (cat_x + 13, 640), (cat_x, 656)], C("#e56b8c"))
-    cv.curve([(cat_x, 656), (cat_x - 12, 670), (cat_x - 26, 664)], 6, ink)
-    cv.curve([(cat_x, 656), (cat_x + 12, 670), (cat_x + 26, 664)], 6, ink)
-    # whiskers
-    for sgn in (-1, 1):
-        for wy, tilt in ((640, -14), (656, 0), (672, 14)):
-            cv.line(cat_x + sgn * 58, wy, cat_x + sgn * 152, wy + tilt, 5, C("#8a6a4a"))
+    cv.poly([R(cat_x - 13, 640), R(cat_x + 13, 640), R(cat_x, 656)], C("#e56b8c"))
+    cv.curve([R(cat_x, 656), R(cat_x - 12, 670), R(cat_x - 26, 664)], 6, ink)
+    cv.curve([R(cat_x, 656), R(cat_x + 12, 670), R(cat_x + 26, 664)], 6, ink)
+    # whiskers: left side kept short so it clears the cushion and fur trail
+    for wy, tilt_y in ((638, -16), (654, -4), (670, 8)):
+        cv.line(*R(cat_x - 58, wy), *R(cat_x - 118, wy + tilt_y), 5, C("#8a6a4a"))
+        cv.line(*R(cat_x + 58, wy), *R(cat_x + 138, wy + tilt_y), 5, C("#8a6a4a"))
     # cheek stripes
     for sgn in (-1, 1):
-        cv.line(cat_x + sgn * 118, 612, cat_x + sgn * 88, 620, 10, orange_dark)
-        cv.line(cat_x + sgn * 114, 646, cat_x + sgn * 86, 646, 10, orange_dark)
+        cv.line(*R(cat_x + sgn * 118, 612), *R(cat_x + sgn * 88, 620), 10, orange_dark)
+        cv.line(*R(cat_x + sgn * 114, 646), *R(cat_x + sgn * 86, 646), 10, orange_dark)
 
-    # tail curled neatly around the front paws (drawn over the body)
-    tail_pts = [(732, 942), (754, 972), (824, 988), (898, 982), (942, 956)]
-    cv.curve(tail_pts, 28, orange)
-    for tx, ty in ((782, 962), (842, 972), (900, 964)):
-        cv.line(tx, ty - 12, tx + 5, ty + 12, 9, orange_dark)
-    cv.ellipse(946, 948, 18, 15, orange_light)   # tail tip
+    # thick tail curled around the front, pale tip (drawn over the body)
+    tail_pts = [(724, 920), (742, 952), (782, 974), (838, 982), (892, 972),
+                (928, 948), (944, 922)]
+    cv.curve(tail_pts, 38, orange_dark)
+    cv.curve(tail_pts, 30, orange)
+    for tx, ty in ((788, 962), (846, 968), (898, 956)):
+        cv.line(tx, ty - 11, tx + 4, ty + 11, 9, orange_dark)
+    cv.ellipse(946, 916, 17, 14, C("#ffe7c4"))   # pale tail tip, curling up
+    blob(cv, 952, 906, 8, white)                 # small cotton caught on the tip
+    cv.set_transform(1.0, 0, 0)
 
-    # ===== EVIDENCE 5: teal thread sagging from the ripped arm to the paw =====
+    # ===== EVIDENCE 6: fabric thread sagging from the ripped arm to the paw =====
+    # endpoints match the scaled arm rip (~684,644) and scaled paw (~806,948)
     thread_pts = []
     for i in range(33):
         t = i / 32
-        # cubic bezier: out of the rip, sagging left, then to the paw
-        x = ((1 - t) ** 3 * 676 + 3 * (1 - t) ** 2 * t * 612 +
-             3 * (1 - t) * t * t * 700 + t ** 3 * 802)
-        y = ((1 - t) ** 3 * 626 + 3 * (1 - t) ** 2 * t * 800 +
-             3 * (1 - t) * t * t * 900 + t ** 3 * 938)
+        x = ((1 - t) ** 3 * 684 + 3 * (1 - t) ** 2 * t * 628 +
+             3 * (1 - t) * t * t * 712 + t ** 3 * 806)
+        y = ((1 - t) ** 3 * 644 + 3 * (1 - t) ** 2 * t * 812 +
+             3 * (1 - t) * t * t * 902 + t ** 3 * 948)
         thread_pts.append((x, y))
-    cv.curve(thread_pts, 7, teal_light)
-    cv.curve(thread_pts, 3, C("#35a3ab"))
-    # ===== EVIDENCE 6: cotton fluff stuck on tail tip and paw =====
-    blob(cv, 938, 952, 24, white)
-    blob(cv, 934, 946, 13, C("#f2ede2"))
-    blob(cv, cat_x - 58, 938, 16, white)
+    cv.curve(thread_pts, 7, C("#9fd4cc"))     # pale teal fabric thread
+    cv.curve(thread_pts, 3, C("#fff4e0"))     # cream core, not a blue cable
+    # frayed fork where the thread meets the claw
+    for fx, fy in ((786, 928), (794, 920), (812, 924)):
+        cv.curve([(806, 948), ((806 + fx) / 2, (948 + fy) / 2 + 4), (fx, fy)],
+                 4, C("#fff4e0"))
+    # one small cotton tuft on the thread paw only; paws otherwise clean
+    blob(cv, 800, 940, 14, white)
+    blob(cv, 797, 935, 8, C("#f2ede2"))
 
     return cv
 
